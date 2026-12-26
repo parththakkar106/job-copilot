@@ -81,7 +81,23 @@ export function QuestionList({ questions, answers, setAns, setAll, emptyHint = '
               {q._on_form ? 'use what the form has ↴' : 'use draft ↴'}
             </button>
           )}
-          {Array.isArray(q.options) && q.options.length > 0 ? (
+          {q.multi && Array.isArray(q.options) && q.options.length > 0 ? (
+            // A checkbox group takes several options. The answer stores them joined by
+            // " | ", the separator the extension splits on.
+            <fieldset className="qa-multi" aria-label={q.label}>
+              {q.options.map((o) => {
+                const picks = (answers[q.id] ?? '').split('|').map((x) => x.trim()).filter(Boolean)
+                return (
+                  <label key={o}>
+                    <input type="checkbox" checked={picks.includes(o)}
+                      onChange={(e) => setAns(q.id, (e.target.checked
+                        ? [...picks, o] : picks.filter((x) => x !== o)).join(' | '))} />
+                    {o}
+                  </label>
+                )
+              })}
+            </fieldset>
+          ) : Array.isArray(q.options) && q.options.length > 0 ? (
             <select value={answers[q.id] ?? ''} onChange={(e) => setAns(q.id, e.target.value)}
               aria-label={q.label}>
               <option value="">— leave blank —</option>

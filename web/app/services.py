@@ -20,7 +20,7 @@ from pathlib import Path
 import yaml
 
 from core import refer_messages
-from core.joblink import form_url, url_token
+from core.joblink import resolve_form_url, url_token
 from core.joblink import read as joblink_read
 from core.scraper import dedup_key
 
@@ -116,8 +116,8 @@ def _apply_url(rec: dict) -> str:
 # pending.serving_order, so the console and Telegram agree. Telegram leaves approved jobs
 # out of that order, because the flush submits them and a phone cannot act on them.
 RANK_READY_TO_SUBMIT = 0
-RANK_IN_PROGRESS = 1
-RANK_READY_TO_APPROVE = 2
+RANK_READY_TO_APPROVE = 1
+RANK_IN_PROGRESS = 2
 RANK_UNTOUCHED = 3        # also discovered, dream, and manual roles
 RANK_HELD = 4
 RANK_SKIPPED = 5
@@ -569,7 +569,7 @@ def queue_link(url: str) -> dict:
     LINK_QUEUE.mkdir(parents=True, exist_ok=True)
     # The timestamp prefix makes a sorted directory listing first-in, first-out.
     link_id = f"{int(time.time() * 1000)}-{secrets.token_hex(3)}"
-    row = {"id": link_id, "url": url, "form_url": form_url(url), "status": "waiting",
+    row = {"id": link_id, "url": url, "form_url": resolve_form_url(url), "status": "waiting",
            "attempts": 0, "added": datetime.now(timezone.utc).isoformat()}
     (LINK_QUEUE / f"{link_id}.json").write_text(json.dumps(row), encoding="utf-8")
     return {"ok": True, "link": row}

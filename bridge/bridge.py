@@ -124,6 +124,7 @@ import prefs as prefs_mod  # runtime flags Parth flips while things run (auto_su
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from core import apply_log as apply_log_mod  # Workday entry-route policy (reads applied.json)
 from core import bank as bank_mod
+import core.joblink as joblink_mod  # noqa: E402
 from core.joblink import url_token as _url_token  # identity for the panel->queue dedup match
 from core import paths as paths_mod       # the one place that knows where anything lives
 from core import profile as profile_mod  # resume track tags + display names for /resume
@@ -905,6 +906,10 @@ def send_question(rec: dict, q: dict) -> None:
         buttons += [[{"text": str(o)[:60], "callback_data": f"{CB}:o:{key}:{qid}:{i}"}]
                     for i, o in enumerate(options[:10])]
         hint = "tap an option, or reply to type your own"
+        if q.get("multi"):
+            # A button saves one option. Several need a typed reply, because a tap answers
+            # the question at once.
+            hint = "tap one option, or reply with several separated by | (or reply all)"
         if len(options) > 10:  # buttons are capped; don't let the rest silently vanish
             hint = f"{len(options) - 10} more option(s) not shown — reply to type one · " + hint
     elif draft:
@@ -2277,6 +2282,30 @@ async def _predraft_record(dedup_key: str, context: dict) -> None:
         dlog(f"[predraft] {dedup_key!r} failed ({e})")
 
 
+def answer_from_bank(rec: dict) -> int:
+    """Answer each open essay question that has a saved bank answer, in place. Returns the
+    number answered.
+
+    Parth decided on 2026-12-18 that his own bank answers go out without review, so a
+    record whose only open questions are bank-backed can still be auto-approved. A
+    question with options is skipped because essay text matches no option. New Claude
+    drafts are not used here: they still wait for his approval.
+    """
+    n = 0
+    for q in rec.get("questions") or []:
+        if q.get("answer") is not None or q.get("options") or not q.get("answer_key"):
+            continue
+        text, bank_id = bank_draft({**q, "draft": None}, rec.get("company"))
+        if text and bank_id:
+            q["answer"], q["answer_source"] = text, f"bank:{bank_id}"
+            try:
+                bank_mod.touch(bank_id)
+            except Exception as e:
+                dlog(f"[bank] touch {bank_id!r} failed ({e})")
+            n += 1
+    return n
+
+
 async def _auto_approve(rec: dict, min_conf: float = pending_mod.AUTO_MIN_CONF) -> None:
     """Approve a freshly collected record without Parth when pending.auto_block clears it.
 
@@ -2328,6 +2357,8 @@ async def handle_collect(msg, ws):
             msg.get("filled") or [], None, msg.get("warnings") or [],
             msg.get("ai_decisions") or [], msg.get("fields") or [])
         answers = {"ok": True, "added": rec is not None}
+        if rec and await asyncio.to_thread(answer_from_bank, rec):
+            await asyncio.to_thread(pending_mod.save, rec)
         if link_id:
             await asyncio.to_thread(_bind_link, link_id, job["dedup_key"])
         if rec and link_id:
@@ -2860,6 +2891,22 @@ async def handle_bank_touch(msg, ws):
     await ws.send(json.dumps({"type": "answers", "reqId": req_id, "answers": {"ok": ok}}))
 
 
+async def handle_gh_form(msg, ws):
+    """The Greenhouse form behind a company career page, for the popup's activate button.
+
+    The lookup lives in core/joblink.py, which the console's link queue also uses, so
+    there is one copy of it. Never fatal: a failed lookup answers an empty url, and the
+    popup then puts the panel on the page as it did before."""
+    url = (msg.get("url") or "").strip()
+    found = ""
+    try:
+        found = await asyncio.to_thread(joblink_mod.greenhouse_form, url)
+    except Exception as e:
+        print(f"[gh_form] {url!r} failed: {redact(e)}", file=sys.stderr)
+    await ws.send(json.dumps({"type": "answers", "reqId": msg.get("reqId"),
+                              "answers": {"ok": True, "url": found}}))
+
+
 async def handle_workday_route(msg, ws):
     """Which entry route the extension should take on a Workday posting.
 
@@ -3168,6 +3215,7 @@ async def ws_handler(ws):
                 "hold_job": handle_hold_job, "pending_answers": handle_pending_answers,
                 "list_all": handle_list_all, "set_state": handle_set_state,
                 "workday_route": handle_workday_route,
+                "gh_form": handle_gh_form,
                 "resume_bytes": handle_resume_bytes,
                 "verify_code": handle_verify_code}
     hb = asyncio.create_task(heartbeat(ws))

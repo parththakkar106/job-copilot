@@ -269,6 +269,61 @@ def _from_page_text(page: _Page, ask) -> dict:
         if isinstance(data, dict) else {}
 
 
+_BOARD_SKIP = {"www", "careers", "career", "jobs", "job", "apply", "boards", "join"}
+
+
+def _title_key(title: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", html.unescape(str(title or "")).lower()).strip()
+
+
+def _match_job(page_title: str, jobs: list) -> dict | None:
+    """The one board job the page title names, or None if none or several match.
+
+    A page title often adds the location after the job title ("Software Engineer - United
+    States"), so a title followed by more words also matches. Two matches mean the page
+    could be either role, so neither is chosen."""
+    want = _title_key(page_title)
+    if not want:
+        return None
+    hits = [j for j in jobs if _title_key(j.get("title")) == want]
+    if not hits:
+        hits = [j for j in jobs if _title_key(j.get("title"))
+                and want.startswith(_title_key(j.get("title")) + " ")]
+    return hits[0] if len(hits) == 1 else None
+
+
+def greenhouse_form(url: str) -> str:
+    """The Greenhouse form behind a company career page, or "" when none is found.
+
+    Some career sites copy a Greenhouse job onto their own form and show no Greenhouse job
+    id. The board name is guessed from the site's host (careers.upstart.com is board
+    `upstart`), and the job is the one whose title matches the page's title."""
+    host = (urlsplit(str(url or "")).hostname or "").lower()
+    if not host or host.endswith(("greenhouse.io", "lever.co", "ashbyhq.com", "myworkdayjobs.com")):
+        return ""
+    slugs = [p for p in host.split(".")[:-1] if p not in _BOARD_SKIP]
+    if not slugs:
+        return ""
+    resp = safe_get(url)
+    if resp is None or resp.status_code != 200:
+        return ""
+    page = _Page()
+    page.feed(resp.text)
+    title = _from_metadata(page).get("title", "")
+    for slug in slugs:
+        data = _json(f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs")
+        job = _match_job(title, (data or {}).get("jobs") or [])
+        if job and str(job.get("id", "")).isdigit():
+            return f"https://boards.greenhouse.io/embed/job_app?token={job['id']}"
+    return ""
+
+
+def resolve_form_url(url: str) -> str:
+    """`form_url`, then the Greenhouse lookup for a career page `form_url` does not know."""
+    found = form_url(url)
+    return found if found != str(url or "").strip() else (greenhouse_form(url) or found)
+
+
 def read(url: str, company_names: dict | None = None, ask=None) -> dict:
     """{company, title, location, url, source} for a job link, with "" for anything not found.
 

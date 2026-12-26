@@ -139,7 +139,37 @@ buckets:
     #   "Are you currently an employee of a government agency?" -> government_affiliation
     # test_taxonomy_routing.py pins these pairs.
     - {pattern: '\bare you (currently |presently )?(an?|the )?\s*(current |existing )?(employee|contractor|intern|consultant)\b(?!\s+referral)(?!.{0,30}\b(government|public official|state-owned|politically exposed|competing business|outside business)\b)|\bare you (currently |presently )?employed (by|at|with)\b(?!.{0,30}\b(government|customer|partner|client|vendor|supplier|competitor)\b)', value_key: affiliations.current_employee}  # Abnormal Security
+    # Legal acknowledgments and AI-interview consents. Parth confirmed both on 2026-12-18.
+    # Without these rules the forms stop on "unrecognized required field". They sit up here so a notice that names the applicant's email or country is not captured
+    # by the identity rules below.
+    - {pattern: 'arbitrat|privacy notice|data privacy notice|process(ing)? (of )?(your |my )?personal (data|information)|^\s*consent to process|i (hereby )?certify|(true|accurate),? (and|&) (complete|correct|accurate)|knowingly withheld|(review|read|received).{0,60}(linked|attached) (document|notice|agreement)', value_key: attestations.legal_acknowledgment}   # 2026-12-18
+    - {pattern: '\bai (transcription|note-?tak|notetak|interview|usage|policy)|metaview|note-?taking tool|(record|transcrib)\w*.{0,40}interview|interview (recording|transcription)|may use ai tools', value_key: attestations.ai_interview_consent}   # 2026-12-18
+    # "May we contact your current employer?" is Yes/No. It must beat the employer-name
+    # rules, which would type the employer's name into it.
+    - {pattern: 'contact (your )?(current|present|previous|former|most recent) (employer|manager)', value_key: preferences.contact_current_employer}   # 2026-12-18
+    - {pattern: 'immigration (case|petition|process)|pending (immigration|visa|green ?card)', value_key: work_authorization.active_immigration_case}   # 2026-12-18
+    - {pattern: 'still (a )?student|are you (currently )?(a )?(full-?time )?student\b(?!\s*(or|/))', value_key: education.still_student}   # Workday 2026-12-18
+    - {pattern: '\blgbt', value_key: eeo.lgbtq}   # 2026-12-18
+    - {pattern: '(what|which) countr(y|ies).{0,40}right to work', value_key: identity.address.country}   # 2026-12-18
+    - {pattern: '(currently )?located in the (us\b|u\.s\.|usa|united states)', value_key: identity.based_in_us}   # 2026-12-18
+    # "Current (or most recent) company", "Current/last company", "current or previous
+    # employer": the general rules below need the noun right after "current".
+    - {pattern: '(current|present)\W{1,3}(or\W+)?(most recent|previous|last|former|prior)\W{0,3}(company|employer)', value_key: employment.current_employer}   # 2026-12-18
+    - {pattern: '(current|present)\W{1,3}(or\W+)?(most recent|previous|last|former|prior)\W{0,3}(job )?title', value_key: employment.current_title}   # 2026-12-18
     # ── end observed phrasings ───────────────────────────────────────────────────
+
+    # Start date, salary, and experience. These were always_ask until Parth set defaults on
+    # 2026-12-18. Current salary, hourly rates, and "do you have N years of X?" stay in
+    # always_ask, which is checked before this bucket.
+    # Timeline comes first because the combined question ("any deadlines? what is the
+    # earliest you could start?") also matches the start-date rule.
+    - {pattern: '(deadlines?|timeline)( considerations?)?\b.{0,40}(aware|should|know)', value_key: preferences.start_timeline}
+    # The leading guard skips Yes/No forms ("Will you be available to begin in September
+    # 2027?"), which a month string cannot answer.
+    - {pattern: '^(?!\W*(will you|i confirm|are you|can you confirm|would you be able)\b)(?=.*(start|begin|join|availab)).*(notice period|when can you (start|begin)|availab\w* to (start|begin|join)|earliest.{0,30}(start|begin|join|availab)|when.{0,30}(would you|can you|could you|are you able).{0,30}(start|begin|join)|(desired|expected|earliest|available|proposed) start date)', value_key: preferences.start_date}
+    - {pattern: '^(?!\W*(would you|do you|are you|is the|can you)\b).*(salary|compensation (expectation|requirement|range)|desired (pay|compensation)|expected (pay|compensation)|pay expectation|compensation expectations?|(target|targeted|expected) (total |base )?compensation)', value_key: preferences.desired_salary}
+    # Only TOTAL experience. A question about one skill ("years of React") stays in always_ask.
+    - {pattern: '^\W*(how many|total|number of|please input the total) years of (relevant |total |overall |professional |work |industry |full-time )*experience( (do you have|you have)( that are relevant for this role)?)?\W*$', value_key: preferences.years_experience}
 
     - {pattern: '\bfirst name\b',                                   value_key: identity.first_name}
     # "Preferred name" / "what should we call you" is the applicant's given name (Parth),
@@ -397,14 +427,23 @@ buckets:
     # Behavioral / "walk us through a..." prompts — proudest achievement, a challenging
     # project, a time you did X. Draftable so Claude drafts from the bank + Parth approves.
     - {pattern: 'proudest|greatest (achievement|accomplishment)|most (proud|significant|impressive|challenging).{0,30}(achievement|accomplishment|project|work|problem)|walk us through.{0,30}(achievement|accomplishment|project|time)|describe a (time|project|situation|challenge)|tell (us|me) about a (time|project|challenge|situation)', answer_key: behavioral}
-    - {pattern: 'anything else|additional (info|information|comments)|is there anything', answer_key: anything_else}
+    # A follow-up ("If you answered Yes above, please provide additional information") is
+    # about the previous question. The saved anything_else answer now goes out without
+    # review, so it must never land there.
+    - {pattern: '^(?!.*\bif (you answered|yes|so|applicable|other)\b).*(anything else|additional (info|information|comments)|is there anything)', answer_key: anything_else}
 
   # --- always ask the user; never silently filled ---
   always_ask:
-    - {pattern: 'salary|compensation expectation|desired (pay|compensation)|expected (pay|salary|compensation)|pay expectation|(hourly|pay) rate|\bwage\b'}
-    - {pattern: 'current (salary|compensation|ctc|pay)'}
-    - {pattern: 'years of (experience|professional)|how many years|minimum.*years'}
-    - {pattern: 'notice period|when can you (start|begin)|start date|availability|available to start|earliest.{0,20}(start|begin|join)|(any )?(deadlines?|timeline)( considerations?)?|when.{0,20}(would you|can you).{0,20}(start|begin|join)'}
+    - {pattern: '(hourly|pay) rate|\bwage\b|\bhourly\b'}
+    - {pattern: 'current (salary|compensation|ctc|pay|base)|salary history|(previous|prior|last) (salary|compensation)'}
+    # A qualifying question ("Do you have 5+ years of Python?") is Yes/No about a skill,
+    # not total experience, so it is never answered from preferences.years_experience.
+    - {pattern: '^(?!\W*(how many|total|number of|please input the total) years of (relevant |total |overall |professional |work |industry |full-time )*experience( (do you have|you have)( that are relevant for this role)?)?\W*$).*(years of [\w ,/()-]{0,40}experience|years of (experience|professional)|how many years|minimum.{0,20}years)'}
+    # Questions ABOUT the posted range are Yes/No, and "minimum"/"maximum" salary pairs
+    # want two numbers. Neither is the desired-salary sentence.
+    - {pattern: '(posted|listed) (salary|compensation|pay) range|range (advertised|posted|listed)|(within|aligned with|comfortable with).{0,40}(range|compensation)|salary (minimu|maximu)|(minimum|maximum) (base )?salary'}
+    # A notice period is a length of time, not the start month.
+    - {pattern: '^(?!.*(start|availab|begin)).*notice period'}
 
 # --- Per-company overrides: patterns here are prepended to that bucket for the named
 #     company only. Use to force a dream company's open-ended Qs to manual review, etc.

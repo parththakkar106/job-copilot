@@ -1533,4 +1533,19 @@ return { chipIsOption };`)();
   ok(!chipIsOption("+1", "+11"), "a dial code must be the option's last word");
 }
 
+// A multi-select answer names several options with " | ", or all of them with "all".
+{
+  const { pickOptions } = new Function(`${extractConsts()}
+${extract("matchOption")}
+${extract("pickOptions")}
+return { pickOptions };`)();
+  const opts = ["Burlingame, CA", "Columbus, OH", "Austin, TX", "Remote"].map(t => ({ textContent: t }));
+  const names = (r) => (r.hits || []).map(o => o.textContent).join(" | ");
+  ok(names(pickOptions(opts, "Austin, TX | Remote")) === "Austin, TX | Remote", "two options separated by | are both picked");
+  ok(names(pickOptions(opts, "Burlingame, CA")) === "Burlingame, CA", "a comma inside one option does not split it");
+  ok(pickOptions(opts, "all").hits.length === 4, "all picks every option");
+  ok(pickOptions(opts, "Remote | Seattle, WA").miss === "Seattle, WA", "an unknown option fails the whole answer");
+  ok(pickOptions(opts, " | ").miss !== undefined, "an empty list picks nothing");
+}
+
 console.log(`fill units: ${n}/${n} checks passed`);

@@ -477,6 +477,22 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           sendResponse({ ok: true, redirected: true });
           return;
         }
+        // Some career sites (careers.upstart.com) copy a Greenhouse job onto their own form
+        // and show no job id at all. The bridge looks the job up on the company's
+        // Greenhouse board by title. If the bridge is off or slow, or nothing matches, the
+        // panel mounts in place as before.
+        if (probe && !probe.onGH && /^https:/i.test(tab.url || "")
+            && !/(greenhouse\.io|lever\.co|ashbyhq\.com|myworkdayjobs\.com)$/i.test(new URL(tab.url).hostname)) {
+          const found = await Promise.race([
+            requestBridge({ type: "gh_form", url: tab.url }).catch(() => null),
+            new Promise(r => setTimeout(() => r(null), 15000)),
+          ]);
+          if (found && /^https:\/\/boards\.greenhouse\.io\/embed\/job_app\?token=\d+$/.test(found.url || "")) {
+            await chrome.tabs.update(tab.id, { url: found.url });
+            sendResponse({ ok: true, redirected: true });
+            return;
+          }
+        }
 
         // Already on a workable page (or a non-Greenhouse form): mount the panel in place.
         try {

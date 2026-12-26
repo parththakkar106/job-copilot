@@ -101,4 +101,22 @@ J._APIS["jobs.lever.co"] = lambda parts: {"ats": "lever", "slug": "acme", "title
 r = J.read(f"https://jobs.lever.co/acme/{UUID}", {("lever", "acme"): "Acme Corp"})
 ok(r["company"] == "Acme Corp" and r["source"] == "job board", r)
 
+# A career page with no Greenhouse id resolves by title on the host's board.
+jobs = [{"id": 11, "title": "Software Engineer, Upstart Bank"},
+        {"id": 12, "title": "Software Engineer II, Developer Platform"},
+        {"id": 13, "title": "Data Scientist"}, {"id": 14, "title": "Data Scientist"}]
+ok(J._match_job("Software Engineer, Upstart Bank", jobs)["id"] == 11)
+ok(J._match_job("Software Engineer, Upstart Bank - United States", jobs)["id"] == 11,
+   "a location after the title still matches")
+ok(J._match_job("Data Scientist", jobs) is None, "two jobs with one title pick neither")
+ok(J._match_job("Product Manager", jobs) is None)
+J.safe_get = lambda url: page('<script type="application/ld+json">'
+                              '{"@type": "JobPosting", "title": "Software Engineer, Upstart Bank"}</script>')
+boards = []
+J._json = lambda url: boards.append(url) or {"jobs": jobs}
+ok(J.resolve_form_url("https://careers.upstart.com/jobs/se-bank")
+   == "https://boards.greenhouse.io/embed/job_app?token=11")
+ok(boards == ["https://boards-api.greenhouse.io/v1/boards/upstart/jobs"], boards)
+ok(J.greenhouse_form("https://jobs.lever.co/acme/x") == "", "a known board is not looked up")
+
 print(f"joblink: {checks}/{checks} checks passed")

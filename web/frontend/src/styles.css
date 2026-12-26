@@ -952,3 +952,7 @@ select { cursor: pointer; }
 }
 .profile-pick select:focus-visible { outline: none; border-color: var(--accent);
   box-shadow: 0 0 0 3px rgba(124,108,255,.16); }
+
+/* Multi-select question: one checkbox per option, stacked. */
+.qa-multi { display: grid; gap: 4px; border: 0; padding: 0; margin: 0; }
+.qa-multi label { display: flex; gap: 8px; align-items: center; }

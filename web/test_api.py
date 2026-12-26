@@ -386,7 +386,7 @@ def main() -> None:
         ]
         svc.sort_rows(rows)
         assert [r["dedup_key"] for r in rows] == [
-            "send", "half", "appr", "new2", "new5", "disc", "old3", "held", "skip", "done",
+            "send", "appr", "half", "new2", "new5", "disc", "old3", "held", "skip", "done",
         ], [r["dedup_key"] for r in rows]
         checks += 1
 

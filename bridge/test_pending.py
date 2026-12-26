@@ -362,7 +362,7 @@ def test_draft_from_form():
 
 
 def test_serving_order():
-    """/next serves half-answered, then ready-to-approve, then untouched jobs. Each tier
+    """/next serves ready-to-approve, then half-answered, then untouched jobs. Each tier
     is ordered newest posting date first, and fewest questions first on the same date."""
     d, n = tmp(), 0
 
@@ -388,16 +388,16 @@ def test_serving_order():
 
     order = [r["dedup_key"] for r in P.serving_order(base=d)]
 
-    assert order[0] == "ccccccccccccccc1", f"a half-answered record is served first: {order}"
+    assert order[0] == "ddddddddddddddd1", f"the one that only needs a ✅ is served first: {order}"
     n += 1
-    assert order[1] == "ddddddddddddddd1", f"then the one that only needs a ✅: {order}"
+    assert order[1] == "ccccccccccccccc1", f"then the half-answered record: {order}"
     n += 1
     # the untouched tier: newest date first, falling back to the collect date
     assert order[2:4] == ["bbbbbbbbbbbbbbb1", "bbbbbbbbbbbbbbb2"], order
     n += 1
     assert order[4:] == ["aaaaaaaaaaaaaaa1", "aaaaaaaaaaaaaaa2"],         f"the month-old run goes last, not first: {order}"
     n += 1
-    assert P.next_job(base=d)["dedup_key"] == "ccccccccccccccc1", "next_job agrees"
+    assert P.next_job(base=d)["dedup_key"] == "ddddddddddddddd1", "next_job agrees"
     n += 1
 
     # the posting date outranks the collect date, and a tie goes to fewer questions

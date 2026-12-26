@@ -646,8 +646,8 @@ def progress(rec: dict) -> str:
 
 
 # /next serving tiers, lowest served first.
-TIER_IN_PROGRESS = 0    # he started answering this one and did not finish
-TIER_READY = 1          # nothing left to answer, one ✅ from approved
+TIER_READY = 0          # nothing left to answer, one ✅ from approved
+TIER_IN_PROGRESS = 1    # he started answering this one and did not finish
 TIER_FRESH = 2          # never touched
 
 
@@ -772,9 +772,10 @@ def serving_order(base: Path | str | None = None) -> list[dict]:
     """Every awaiting job in the order /next should hand them over.
 
     A job picked by hand from /jobs is pinned and comes before all of it. Then three tiers:
-      1. Started and unfinished. Half-answered is the worst state for a record to sit in,
-         and Parth already read the role.
-      2. Complete but unapproved. One ✅ turns it into a real application.
+      1. Complete but unapproved. One ✅ turns it into a real application, so these
+         clear fastest.
+      2. Started and unfinished. Parth already read the role, so it comes before
+         untouched work.
       3. Everything untouched.
 
     Each tier is ordered by `by_date_then_questions`. The web console uses the same tiers
@@ -796,8 +797,8 @@ def serving_order(base: Path | str | None = None) -> list[dict]:
         tiers[next_tier(rec)].append(rec)
 
     return (pinned
-            + by_date_then_questions(tiers[TIER_IN_PROGRESS])
             + by_date_then_questions(tiers[TIER_READY])
+            + by_date_then_questions(tiers[TIER_IN_PROGRESS])
             + by_date_then_questions(tiers[TIER_FRESH]))
 
 

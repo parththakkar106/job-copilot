@@ -332,6 +332,22 @@ function degreeLevel(el, value) {
 // exact → answer appears as whole word(s) in an option → an option appears as whole
 // word(s) in the answer → best token overlap (with a margin). Whole-word (not substring)
 // so "male" can't match "female". Returns the option object or null.
+// Resolve a multi-select answer to the options it names. The answer lists options
+// separated by " | ", or is the word "all". A comma cannot separate them, because option
+// text such as "Burlingame, CA" contains commas. Returns {hits} or {miss: the part that
+// matched no option}.
+function pickOptions(optEls, raw) {
+  const v = String(raw || "").trim();
+  if (/^all$/i.test(v)) return { hits: optEls.slice() };
+  const hits = [];
+  for (const w of v.split("|").map(s => s.trim()).filter(Boolean)) {
+    const h = matchOption(optEls, w);
+    if (!h) return { miss: w };
+    if (!hits.includes(h)) hits.push(h);
+  }
+  return hits.length ? { hits } : { miss: v };
+}
+
 function matchOption(optEls, wantRaw) {
   const want = canon(wantRaw);
   const opts = optEls.map(el => ({ el, t: canon(el.textContent) }));
@@ -1305,6 +1321,11 @@ function yesNoQuestion(container, adapter) {
 // The QUESTION prompt for a choice group: prefer an explicit prompt in the enclosing
 // question container that is NOT one of the option labels.
 function questionLabel(group, adapter) {
+  // A fieldset legend is the question itself. Greenhouse wraps checkbox groups this way,
+  // and without this read the first option's label ("Burlingame, CA") named the question.
+  const lg = group.inputs[0].closest("fieldset")?.querySelector("legend");
+  const lt = lg ? cleanText(lg).replace(/[✱*]/g, "").trim() : "";
+  if (lt) return lt;
   const sel = (adapter.questionContainerSelectors || []).join(",");
   const container = sel ? group.inputs[0].closest(sel) : null;
   if (container) {
@@ -1568,6 +1589,24 @@ function jobInfo() {
   return info;
 }
 
+// The salary to answer when the posting's range tops out above Parth's own, or null.
+// Parth set this rule on 2026-12-18: his own range is the default, but a posting that
+// lists a higher range gets that range back. `comp` is jobInfo().compensation, such as
+// "$180,000 - $240,000" or "$180K-$240K". Figures under $10,000 are hourly rates, which
+// this does not handle. `own` is preferences.desired_salary from the private profile. If it
+// holds no amount, there is nothing to compare and the answer is null.
+function postedSalary(comp, own) {
+  const amounts = (s) => (String(s || "").match(/[\d.,]+\s*[KkMm]?/g) || []).map(n => {
+    const m = /([\d.,]+)\s*([KkMm]?)/.exec(n);
+    const v = parseFloat(m[1].replace(/,/g, ""));
+    return /k/i.test(m[2]) ? v * 1e3 : /m/i.test(m[2]) ? v * 1e6 : v;
+  }).filter(v => v >= 10000);
+  const vals = amounts(comp), ownVals = amounts(own);
+  if (vals.length < 2 || !ownVals.length || Math.max(...vals) <= Math.max(...ownVals)) return null;
+  const usd = (v) => "$" + Math.round(v).toLocaleString("en-US");
+  return `${usd(Math.min(...vals))} - ${usd(Math.max(...vals))}`;
+}
+
 // ── main ─────────────────────────────────────────────────────────────────────
 // autoSubmit: true when the background orchestrator drives this fill (it will submit on
 // ✅). false for the manual popup "Fill this application" path (Parth taps submit himself).
@@ -1708,7 +1747,7 @@ async function runFill(autoSubmit = false, opts = {}) {
     // What Parth READS, though, must be answerable. See readableLabel: a control whose
     // label is really its id reaches here as "end-month--0".
     const shown = readableLabel(item.label || item.key);
-    asks.push({ id, label: shown, why: item.why, draft: item.draft, answer_key: item.answer_key, required: item.required, options: item.options, optional: bucket === "optional", apply });
+    asks.push({ id, label: shown, why: item.why, draft: item.draft, answer_key: item.answer_key, required: item.required, options: item.options, multi: !!item.multi, optional: bucket === "optional", apply });
     report[bucket].push({ ...item, label: shown });
     // Unresolved fields are exactly what the AI pass is for, so every escalation is also a
     // pool entry — under the SAME id, or an answer it writes could never be matched back to
@@ -1748,6 +1787,9 @@ async function runFill(autoSubmit = false, opts = {}) {
   try {
     const deps = await loadDeps();
     const { profile, tax } = await loadData();
+    // loadData() returns a fresh copy per fill, so this changes only this job's answer.
+    const raised = postedSalary(jobInfo().compensation, profile.preferences?.desired_salary);
+    if (raised) profile.preferences.desired_salary = raised;
     // dig/render are only read by the Workday branch below, but they must be destructured
     // here with the rest: the branch builds one ctx object literal, so a name missing from
     // this line is a ReferenceError that kills the whole fill before it touches the page.
@@ -1941,10 +1983,25 @@ async function runFill(autoSubmit = false, opts = {}) {
       // phase 3 replays a stored answer into a freshly loaded page), by which time the
       // captured radios may be detached — and clicking a detached radio does nothing at all
       // while the old code still reported success.
+      // A checkbox group takes several options, so its answer can name more than one.
+      const multi = group.kind === "checkbox";
       const applyGroup = async (v) => {
         const live = group.inputs.map(i => liveField(i, adapter)).filter(Boolean);
         if (!live.length) return { ok: false, why: "that question is no longer on the page — re-run Fill" };
         const opts = live.map(i => ({ textContent: optionText(i, adapter), input: i }));
+        if (multi) {
+          const p = pickOptions(opts, v);
+          if (p.miss) return { ok: false, why: `no option matched "${p.miss}"` };
+          // Set every box to match the answer. Unticking the rest keeps a re-answer or a
+          // phase-3 replay from leaving an earlier pick ticked.
+          for (const o of opts) {
+            if (o.input.checked !== p.hits.includes(o)) { clickOption(o.input); await sleep(60); }
+          }
+          if (opts.some(o => o.input.checked !== p.hits.includes(o))) {
+            return { ok: false, why: "clicked the options but they did not stick" };
+          }
+          return { ok: true, value: p.hits.map(o => o.textContent).join(" | ") };
+        }
         const hit = matchOption(opts, v);
         if (!hit) return { ok: false, why: `no option matched "${v}"` };
         clickOption(hit.input);
@@ -1953,18 +2010,18 @@ async function runFill(autoSubmit = false, opts = {}) {
         return { ok: true, value: hit.textContent };
       };
       if (c.bucket !== "deterministic") {
-        if (c.bucket === "draftable") escalate("needsInput", { label, why: `draftable -> ${c.answer_key} (Tier 2)`, answer_key: c.answer_key, required: req, options: groupOptions, kind: "group" }, applyGroup);
-        else if (c.bucket === "always_ask") escalate("needsInput", { label, bucket: "always_ask", why: "always_ask", required: req, options: groupOptions, kind: "group" }, applyGroup);
+        if (c.bucket === "draftable") escalate("needsInput", { label, why: `draftable -> ${c.answer_key} (Tier 2)`, answer_key: c.answer_key, required: req, options: groupOptions, kind: "group", multi }, applyGroup);
+        else if (c.bucket === "always_ask") escalate("needsInput", { label, bucket: "always_ask", why: "always_ask", required: req, options: groupOptions, kind: "group", multi }, applyGroup);
         // Unrecognized: skip optional ones (genuine Tier 1), but never silently drop a
         // REQUIRED field — surface it so it can't block submit unnoticed.
-        else if (req) escalate("needsInput", { label, why: "unrecognized required field", required: true, options: groupOptions, kind: "group" }, applyGroup);
+        else if (req) escalate("needsInput", { label, why: "unrecognized required field", required: true, options: groupOptions, kind: "group", multi }, applyGroup);
         else report.skipped.push({ label, why: "no rule matched -> Tier 1" });
         continue;
       }
-      if (!c.filled) { escalate("needsInput", { label, why: `profile ${c.value_key} unset`, required: req, options: groupOptions, kind: "group" }, applyGroup); continue; }
+      if (!c.filled) { escalate("needsInput", { label, why: `profile ${c.value_key} unset`, required: req, options: groupOptions, kind: "group", multi }, applyGroup); continue; }
       const items = group.inputs.map(i => ({ textContent: optionText(i, adapter), input: i }));
       const pick = matchFirstCandidate(items, c);
-      if (!pick) { escalate("flagged", { label, value: c.rendered, why: `no option matched (options: ${items.map(o => o.textContent).slice(0, 6).join(" | ")})`, required: req, options: groupOptions, kind: "group" }, applyGroup); continue; }
+      if (!pick) { escalate("flagged", { label, value: c.rendered, why: `no option matched (options: ${items.map(o => o.textContent).slice(0, 6).join(" | ")})`, required: req, options: groupOptions, kind: "group", multi }, applyGroup); continue; }
       clickOption(pick.hit.input);
       await sleep(60);
       // Same read-back the yes/no path has always done: a click that didn't take must not
@@ -2263,6 +2320,7 @@ async function runFill(autoSubmit = false, opts = {}) {
       ...(a.answer_key ? { answer_key: a.answer_key } : {}),
       ...(a.options && a.options.length ? { options: a.options } : {}),
       ...(a.required ? { required: true } : {}),
+      ...(a.multi ? { multi: true } : {}),
     });
     const applyAnswer = (a, raw) => applyAskAnswer(report, a, raw);
 
@@ -3304,7 +3362,7 @@ function mountPanel() {
       .qbtns button{flex:0 1 auto;padding:5px 9px;font-size:11px;border-radius:6px}
       .save{background:#2563eb}.useDraft{background:#7c3aed}.skipq{background:#6b7280}
       .askAI{background:#7c3aed}
-      .opt{background:#0f766e}
+      .opt{background:#0f766e}.opt.on{outline:3px solid #f59e0b}
       /* optional pile: a single quiet line until he opens it */
       .more{padding:8px 12px;font-size:11px;font-weight:600;color:#4f46e5;cursor:pointer;
         border-top:1px solid #eee;user-select:none}
@@ -3377,6 +3435,7 @@ function mountPanel() {
       const state = el("div", "qstate");
       const input = el("textarea", "qin");
       input.rows = 2;
+      if (q.multi) input.placeholder = "Tap options to pick several, or type all, then Save";
 
       // Mark the card done and report it. `applied` false => he deliberately left it blank.
       const finish = async (value, applied, why) => {
@@ -3422,7 +3481,15 @@ function mountPanel() {
       for (const o of (q.options || []).slice(0, 12)) {
         const b = el("button", "opt", o.length > 28 ? o.slice(0, 27) + "…" : o);
         b.title = o;
-        b.onclick = () => answer(o, null);
+        // A multi-select question toggles each option in the text box, and Save sends the
+        // list. A single-choice question answers on the tap.
+        b.onclick = q.multi ? () => {
+          const picks = input.value.split("|").map(x => x.trim()).filter(Boolean);
+          const at = picks.indexOf(o);
+          if (at >= 0) picks.splice(at, 1); else picks.push(o);
+          input.value = picks.join(" | ");
+          b.classList.toggle("on", at < 0);
+        } : () => answer(o, null);
         btns.appendChild(b);
       }
       const useBtn = el("button", "useDraft", "👍 Use draft");

@@ -76,7 +76,7 @@ CASES = [
     ("Are you legally authorized to work in the US?", "work_authorization.authorized_us"),
     ("Are you willing to relocate?", "work_authorization.relocation"),
     ("Are you 18 years of age or older?", "attestations.age_18_or_older"),
-    ("Are you currently a student?", None),
+    ("Are you currently a student?", "education.still_student"),
     # Greenhouse asks the Hispanic/Latino gate before it draws the race dropdown, and the
     # generic race rule matches the word "hispanic" too. The gate must win.
     ("Are you Hispanic/Latino?", "eeo.hispanic_latino"),
